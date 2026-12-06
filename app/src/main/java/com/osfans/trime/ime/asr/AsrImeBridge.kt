@@ -29,6 +29,12 @@ import timber.log.Timber
  * Streaming results often carry no punctuation at all (the server adds it in a later pass), so a
  * terminator is appended whenever a tail is released without one. That is what keeps consecutive
  * released sentences separated instead of running into each other.
+ *
+ * While the editor is focused, [releasedText] and [draftText] are mirrored into the editor as
+ * plain and composing text. When focus is lost, [detach] freezes the mirror at [cutoffPlainLength]
+ * and later results only update the in-memory copy. The session keeps running (held up by
+ * [AsrForegroundService]), and finishing it commits everything finalised after the cutoff into
+ * whichever editor is focused at that moment.
  */
 class AsrImeBridge(private val service: TrimeInputMethodService) {
 
@@ -36,15 +42,16 @@ class AsrImeBridge(private val service: TrimeInputMethodService) {
     private var hasComposingText = false
 
     /**
-     * The editor this round is bound to. Callbacks may arrive after the user moved to another
-     * field, so never route the transcript through [TrimeInputMethodService.currentInputConnection].
+     * The editor this round was bound to. Callbacks may arrive after the user moved to another
+     * field, so never route the transcript through [TrimeInputMethodService.currentInputConnection]
+     * while the editor is attached.
      */
     private var targetConnection: InputConnection? = null
 
     /** Latest full transcript reported by the recogniser. */
     private var transcript: String = ""
 
-    /** Text already released to the editor this round, including punctuation appended by us. */
+    /** Text already released, either to the editor or (after [detach]) into the buffer only. */
     private var releasedText: String = ""
 
     /** Whether [releasedText] ends with punctuation, so a repeated one from the server is skipped. */
@@ -52,6 +59,12 @@ class AsrImeBridge(private val service: TrimeInputMethodService) {
 
     /** Exactly what the composing region currently holds, so releasing it never loses it. */
     private var draftText: String = ""
+
+    /** True after the editor lost focus: results are buffered, never written to an editor. */
+    private var bufferMode = false
+
+    /** Plain-text length already present in an editor when focus was lost. */
+    private var cutoffPlainLength = 0
 
     private val controller = AsrController(
         service.lifecycleScope,
@@ -66,21 +79,33 @@ class AsrImeBridge(private val service: TrimeInputMethodService) {
             }
 
             override fun onFinalText(text: String) {
-                val ic = targetConnection
                 val full = text.ifEmpty { transcript }
-                if (ic != null) {
-                    val tail = tailAfterReleased(full)
-                    runCatching {
-                        if (tail.isNotEmpty()) ic.setComposingText(ensureSentenceBreak(tail, '。'), 1)
-                        ic.finishComposingText()
+                if (bufferMode) {
+                    // Only the finals produced after the editor was left are committed; text
+                    // that was already put into the previous editor is deliberately excluded.
+                    val tail = tailAfterPlainCount(full, cutoffPlainLength, skipBreak = true)
+                    if (tail.isNotEmpty()) {
+                        runCatching { service.currentInputConnection?.commitText(tail, 1) }
+                            .onFailure { Timber.w(it, "ASR: buffered commit failed") }
+                    }
+                } else {
+                    val ic = targetConnection
+                    if (ic != null) {
+                        val tail = tailAfterReleased(full)
+                        runCatching {
+                            if (tail.isNotEmpty()) ic.setComposingText(ensureSentenceBreak(tail, '。'), 1)
+                            ic.finishComposingText()
+                        }
                     }
                 }
+                stopForeground()
                 resetDraft()
             }
 
             override fun onError(message: String) {
                 Timber.w("ASR failed: $message")
                 closeDraft()
+                stopForeground()
                 resetDraft()
                 Toast.makeText(service, message, Toast.LENGTH_SHORT).show()
             }
@@ -101,12 +126,12 @@ class AsrImeBridge(private val service: TrimeInputMethodService) {
     }
 
     /**
-     * Ends the running round and keeps whatever has been recognised so far. The current draft is
-     * released right away (without being rewritten), so hiding the keyboard never throws the
-     * recogniser's work away.
+     * Ends the running round and keeps whatever has been recognised so far. In buffer mode the
+     * final transcript is committed at the current cursor; otherwise the draft is released into
+     * the original editor right away.
      */
     fun finish() {
-        closeDraft()
+        if (!bufferMode) closeDraft()
         when (controller.currentState) {
             AsrController.State.RECORDING -> controller.stop()
             AsrController.State.CONNECTING -> cancel()
@@ -117,14 +142,33 @@ class AsrImeBridge(private val service: TrimeInputMethodService) {
     /** Ends the running round and drops the partial transcript of the current draft. */
     fun cancel() {
         controller.cancel()
-        val ic = targetConnection
-        if (hasComposingText && ic != null) {
-            runCatching {
-                ic.setComposingText("", 1)
-                ic.finishComposingText()
+        if (!bufferMode && hasComposingText) {
+            targetConnection?.let { ic ->
+                runCatching {
+                    ic.setComposingText("", 1)
+                    ic.finishComposingText()
+                }
             }
         }
+        stopForeground()
         resetDraft()
+    }
+
+    /**
+     * Called when the editor loses focus (keyboard hidden, field switched, app backgrounded).
+     *
+     * The draft that was still underlined is released into that editor first, then the amount of
+     * text already on screen is recorded. From this point on the recogniser keeps feeding the
+     * in-memory mirror only; no more text is written to any editor until the round is finished.
+     */
+    fun detach() {
+        if (controller.currentState == AsrController.State.IDLE || bufferMode) return
+        closeDraft()
+        cutoffPlainLength = plainOf(releasedText).length
+        bufferMode = true
+        targetConnection = null
+        hasComposingText = false
+        Timber.d("ASR: editor detached, mirror continues from $cutoffPlainLength plain chars")
     }
 
     private fun start() {
@@ -138,6 +182,7 @@ class AsrImeBridge(private val service: TrimeInputMethodService) {
             return
         }
         resetDraft()
+        AsrForegroundService.start(service)
         targetConnection = service.currentInputConnection
         // The recogniser owns the composing region while it runs.
         service.postRimeJob { clearComposition() }
@@ -151,29 +196,28 @@ class AsrImeBridge(private val service: TrimeInputMethodService) {
         draftText = ""
         hasComposingText = false
         targetConnection = null
+        bufferMode = false
+        cutoffPlainLength = 0
     }
 
+    private fun stopForeground() = AsrForegroundService.stop(service)
+
     /**
-     * Writes the newest transcript into the editor.
-     *
-     * Only the part that is not released yet is kept as composing text, so the recogniser can
-     * still refine it. When a sentence ends (or the draft grows too long) the newest tail is
-     * written first, given a terminator if needed, and then released as plain text.
+     * Writes the newest transcript into the mirror and, while an editor is attached, into that
+     * editor. Only the part that is not released yet stays as composing text, so the recogniser
+     * can still refine it. Once a sentence ends (or the draft grows too long) the newest tail is
+     * released first, given a terminator if needed, and then turned into plain text.
      */
     private fun applyTranscript(text: String) {
-        val ic = targetConnection ?: return
         if (text.isEmpty()) return
         transcript = text
 
         val tail = tailAfterReleased(text)
         if (tail.isEmpty()) {
-            if (hasComposingText) {
-                // The server shortened the transcript; release whatever the editor still holds.
+            if (hasComposingText || draftText.isNotEmpty()) {
+                // The server shortened the transcript; release whatever is still held as draft.
                 val released = ensureSentenceBreak(draftText, '。')
-                runCatching {
-                    if (released != draftText) ic.setComposingText(released, 1)
-                    ic.finishComposingText()
-                }
+                writeToEditor(released, finish = true, composing = released != draftText)
                 releasedText += released
                 releasedEndsWithBreak = endsWithSentenceBreak(releasedText)
                 hasComposingText = false
@@ -191,10 +235,7 @@ class AsrImeBridge(private val service: TrimeInputMethodService) {
             // this write would release the previous result and drop everything added by this one.
             val mark = if (sentenceFinished) '。' else '，'
             val released = ensureSentenceBreak(tail, mark)
-            runCatching {
-                ic.setComposingText(released, 1)
-                ic.finishComposingText()
-            }
+            writeToEditor(released, finish = true, composing = true)
             hasComposingText = false
             draftText = ""
             releasedText += released
@@ -202,9 +243,23 @@ class AsrImeBridge(private val service: TrimeInputMethodService) {
             return
         }
 
-        runCatching { ic.setComposingText(tail, 1) }
+        writeToEditor(tail, finish = false, composing = true)
         draftText = tail
-        hasComposingText = true
+        hasComposingText = !bufferMode
+    }
+
+    /** Applies a mirror update to the attached editor; a no-op once [bufferMode] is set. */
+    private fun writeToEditor(
+        text: String,
+        finish: Boolean,
+        composing: Boolean,
+    ) {
+        if (bufferMode) return
+        val ic = targetConnection ?: return
+        runCatching {
+            if (composing && text.isNotEmpty()) ic.setComposingText(text, 1)
+            if (finish) ic.finishComposingText()
+        }
     }
 
     /**
@@ -212,14 +267,10 @@ class AsrImeBridge(private val service: TrimeInputMethodService) {
      * so a later final result only appends what is genuinely missing.
      */
     private fun closeDraft() {
-        val ic = targetConnection
-        if (ic != null && hasComposingText) {
+        if (hasComposingText || draftText.isNotEmpty()) {
             val tail = tailAfterReleased(transcript)
             val released = if (tail.isEmpty()) "" else ensureSentenceBreak(tail, '。')
-            runCatching {
-                if (released.isNotEmpty()) ic.setComposingText(released, 1)
-                ic.finishComposingText()
-            }
+            writeToEditor(released, finish = true, composing = released.isNotEmpty())
             releasedText += released
             releasedEndsWithBreak = endsWithSentenceBreak(releasedText)
         }
@@ -227,23 +278,28 @@ class AsrImeBridge(private val service: TrimeInputMethodService) {
         draftText = ""
     }
 
+    /** Returns the part of [full] that has not been released yet. */
+    private fun tailAfterReleased(full: String): String =
+        tailAfterPlainCount(full, plainOf(releasedText).length, releasedEndsWithBreak)
+
     /**
-     * Returns the part of [full] that has not been released yet.
-     *
-     * Counting letters/digits instead of raw characters keeps the anchor stable when the server
-     * inserts punctuation into an already released sentence. Punctuation immediately after the
-     * anchor is skipped because we appended our own terminator there.
+     * Skips [count] letters/digits (and, when [skipBreak], any punctuation right after them) and
+     * returns the rest. Counting letters/digits instead of raw characters keeps the anchor stable
+     * when the server inserts punctuation into an already released sentence.
      */
-    private fun tailAfterReleased(full: String): String {
-        val anchorLength = plainOf(releasedText).length
-        if (anchorLength == 0) return full
+    private fun tailAfterPlainCount(
+        full: String,
+        count: Int,
+        skipBreak: Boolean,
+    ): String {
+        if (count <= 0) return full
         var seen = 0
         for (index in full.indices) {
             if (!full[index].isLetterOrDigit()) continue
             seen++
-            if (seen == anchorLength) {
+            if (seen == count) {
                 var start = index + 1
-                if (releasedEndsWithBreak) {
+                if (skipBreak) {
                     while (start < full.length && !full[start].isLetterOrDigit()) start++
                 }
                 return full.substring(start)
