@@ -12,6 +12,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
@@ -37,6 +39,13 @@ SPDX-License-Identifier: GPL-3.0-or-later
                 android:name="android.view.im"
                 android:resource="@xml/method" />
         </service>
+
+        <!-- Holds a notification so a dictation round survives hiding the keyboard or
+             switching apps; the microphone and the recognition session live in the IME. -->
+        <service
+            android:name=".ime.asr.AsrForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <provider
             android:name=".provider.RimeDataProvider"
