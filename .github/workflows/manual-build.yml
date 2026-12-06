@@ -137,9 +137,43 @@ jobs:
         run: |
           git apply --directory=app/src/main/jni/librime-lua-deps patches/lua.patch
 
+      - name: Setup Keystore
+        # Same signing config as nightly/release CI: keystore.properties is
+        # picked up by build-logic/convention/ProjectExtensions.kt, which
+        # configures the release signingConfig before assembleRelease runs.
+        run: |
+          cat << EOF > keystore.properties
+          keyBase64=${{ secrets.SIGNING_KEY }}
+          storePassword=${{ secrets.KEY_STORE_PASSWORD }}
+          keyAlias=${{ secrets.ALIAS }}
+          keyPassword=${{ secrets.KEY_PASSWORD }}
+          EOF
+
       - name: Build release Trime
         run: |
           ./gradlew :app:assembleRelease
+
+      - name: Verify signed APK
+        # Fail the job if the artifact is unsigned; never upload an APK that
+        # cannot be installed. Drop any stray *-unsigned.apk Gradle output.
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apksigner=""
+          for candidate in ${ANDROID_HOME:-}/build-tools/*/apksigner ${ANDROID_SDK_ROOT:-}/build-tools/*/apksigner; do
+            if [ -x "$candidate" ]; then apksigner="$candidate"; break; fi
+          done
+          [ -n "$apksigner" ] || { echo "apksigner not found in Android SDK"; exit 1; }
+          found=0
+          for apk in app/build/outputs/apk/release/*.apk; do
+            case "$apk" in
+              *-unsigned.apk) echo "removing unsigned artifact: $apk"; rm -f "$apk"; continue;;
+            esac
+            "$apksigner" verify "$apk"
+            echo "verified signed APK: $apk"
+            found=1
+          done
+          [ "$found" -eq 1 ] || { echo "no signed APK produced"; exit 1; }
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
