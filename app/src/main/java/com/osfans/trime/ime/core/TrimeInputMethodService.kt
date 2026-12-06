@@ -400,8 +400,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
      * https://github.com/fcitx5-android/fcitx5-android/blob/fe3a618c8fd18842305d2f8ec2880fcc67ec1679/app/src/main/java/org/fcitx/fcitx5/android/input/FcitxInputMethodService.kt#L523-#L547
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
-        // Keep the recognised text across configuration changes instead of dropping it.
-        stopVoiceInput()
+        // A configuration change may hide/recreate the input view; keep the round running and
+        // mirror its results in memory instead of binding them to the old editor.
+        asrBridge?.detach()
         postRimeJob { clearComposition() }
         val keyboardUiModeMask = ActivityInfo.CONFIG_KEYBOARD or
             ActivityInfo.CONFIG_KEYBOARD_HIDDEN or
@@ -585,8 +586,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         restarting: Boolean,
     ) {
         composingText = ""
-        // the recogniser is bound to the editor it started in
-        asrBridge?.cancel()
+        // A new editor must not receive the round's live composing text; the recogniser keeps
+        // running and mirrors everything in memory until the round is finished.
+        asrBridge?.detach()
         Timber.d("onStartInput: restarting=$restarting")
         val isNullType = attribute.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
         postRimeJob {
@@ -611,6 +613,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         if (useVirtualKeyboard) {
             inputView?.startInput(attribute, restarting)
         }
+        // A newly attached keyboard must still show that a background round is in progress.
+        inputView?.setVoiceInputIndicator(isVoiceInputActive)
         if (useCandidatesView) {
             if (currentInputConnection?.monitorCursorAnchor() != true) {
                 if (!decorLocationUpdated) {
@@ -624,16 +628,17 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInput() {
-        // Keep whatever has been recognised instead of discarding the round.
-        stopVoiceInput()
+        // Keep the round running: release the current draft into this editor, then mirror the
+        // rest of the recognition in memory.
+        asrBridge?.detach()
         super.onFinishInput()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
-        // Hiding the keyboard must not throw away a dictation in progress: commit the draft and
-        // let the recogniser finish appending the rest of the sentence.
-        stopVoiceInput()
+        // Hiding the keyboard must not throw away a dictation in progress: release the draft into
+        // this editor and let the recogniser keep running against the in-memory mirror.
+        asrBridge?.detach()
         decorLocationUpdated = false
         inputView?.dismissCandidateActionMenu()
         candidatesView?.dismissCandidateActionMenu()
@@ -649,12 +654,13 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onWindowHidden() {
-        stopVoiceInput()
+        asrBridge?.detach()
         super.onWindowHidden()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        cancelVoiceInput()
+        // Do not cancel a round here: the foreground service keeps it alive across unbinds.
+        asrBridge?.detach()
         return super.onUnbind(intent)
     }
 
