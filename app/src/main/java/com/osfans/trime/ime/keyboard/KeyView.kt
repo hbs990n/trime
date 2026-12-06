@@ -88,7 +88,7 @@ class KeyView(
         hasLazyDouble = key.hasAction(KeyBehavior.LAZY_DOUBLE_CLICK)
         hasPopup = key.popup.isNotEmpty()
 
-        onPress = {
+        onPress = pressLabel@{
             consumedByVoiceInput = false
             if (!isVoiceInputKey && service.isVoiceInputActive) {
                 // Any ordinary key ends the dictation and is swallowed: the buffered finals are
@@ -96,7 +96,7 @@ class KeyView(
                 service.stopVoiceInput()
                 consumedByVoiceInput = true
                 setPressedState(true)
-                return@onPress
+                return@pressLabel
             }
             if (keyboard.firstPressedKeyIndex == -1) keyboard.firstPressedKeyIndex = id
             setPressedState(true)
@@ -104,13 +104,13 @@ class KeyView(
             showPopupPreview()
         }
 
-        onRelease = { behavior, isFromLongPress ->
+        onRelease = releaseLabel@{ behavior, isFromLongPress ->
             Timber.d("KeyView release: label=${key.getLabel()}, behavior=$behavior, fromLongPress=$isFromLongPress")
             if (consumedByVoiceInput) {
                 consumedByVoiceInput = false
                 setPressedState(false)
                 dismissPopupPreview()
-                return@onRelease
+                return@releaseLabel
             }
             if (isFromLongPress) {
                 if (hasPopup) {
