@@ -48,6 +48,9 @@ class KeyView(
     private var keyPressed = false
     override fun isPressed(): Boolean = keyPressed
 
+    /** Set when this press only ends a running dictation and must not trigger its own action. */
+    private var consumedByVoiceInput = false
+
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
     }
@@ -86,7 +89,15 @@ class KeyView(
         hasPopup = key.popup.isNotEmpty()
 
         onPress = {
-            if (!isVoiceInputKey && service.isVoiceInputActive) service.stopVoiceInput()
+            consumedByVoiceInput = false
+            if (!isVoiceInputKey && service.isVoiceInputActive) {
+                // Any ordinary key ends the dictation and is swallowed: the buffered finals are
+                // committed at the cursor, and this key must not type anything on top of them.
+                service.stopVoiceInput()
+                consumedByVoiceInput = true
+                setPressedState(true)
+                return@onPress
+            }
             if (keyboard.firstPressedKeyIndex == -1) keyboard.firstPressedKeyIndex = id
             setPressedState(true)
             key.getCode(KeyBehavior.CLICK).let { keyboardActionListener.onPress(it) }
@@ -95,6 +106,12 @@ class KeyView(
 
         onRelease = { behavior, isFromLongPress ->
             Timber.d("KeyView release: label=${key.getLabel()}, behavior=$behavior, fromLongPress=$isFromLongPress")
+            if (consumedByVoiceInput) {
+                consumedByVoiceInput = false
+                setPressedState(false)
+                dismissPopupPreview()
+                return@onRelease
+            }
             if (isFromLongPress) {
                 if (hasPopup) {
                     val triggerAction = PopupAction.TriggerAction(id)
