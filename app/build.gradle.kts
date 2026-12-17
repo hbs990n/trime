@@ -106,6 +106,10 @@ android {
                     "/META-INF/androidx/**",
                     "/DebugProbesKt.bin",
                     "/kotlin-tooling-metadata.json",
+                    // android-mail / android-activation 里同名的 META-INF 资源，避免打包冲突
+                    "META-INF/NOTICE.md",
+                    "META-INF/LICENSE.md",
+                    "META-INF/DEPENDENCIES",
                 )
         }
     }
@@ -150,6 +154,9 @@ dependencies {
     implementation(libs.community.material.typeface) {
         artifact { type = "aar" }
     }
+
+    // 常用语云端备份：本地 jar，离线可用，不增加远程依赖
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
 
     // Testing
     testImplementation(libs.junit)
