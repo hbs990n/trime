@@ -6,6 +6,8 @@
 package com.osfans.trime.ime.phrases
 
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -57,6 +59,22 @@ class PhraseWindow(di: DI) : BoardWindow.BarBoardWindow(di) {
     private var items: MutableList<String> = mutableListOf()
     private var popupMenu: PopupMenu? = null
     private var emptyView: TextView? = null
+    private var statusView: TextView? = null
+    private val statusHandler = Handler(Looper.getMainLooper())
+    private val hideStatus = Runnable { statusView?.visibility = View.GONE }
+
+    /**
+     * 同步结果直接显示在面板内的文字上。部分 ROM（如华为）会拦截输入法进程的
+     * Toast，导致用户完全看不到反馈；面板内的 TextView 则稳定可见。
+     */
+    private fun showStatus(text: String) {
+        statusView?.apply {
+            this.text = text
+            visibility = View.VISIBLE
+        }
+        statusHandler.removeCallbacks(hideStatus)
+        statusHandler.postDelayed(hideStatus, 5000)
+    }
 
     private val addButton by lazy {
         ToolButton(context, R.drawable.ic_baseline_add_24, scope).apply {
@@ -83,22 +101,28 @@ class PhraseWindow(di: DI) : BoardWindow.BarBoardWindow(di) {
 
     private fun startSync(upload: Boolean) {
         if (PhraseSyncManager.isRunning) {
-            toast(R.string.phrase_sync_busy)
+            val msg = context.getString(R.string.phrase_sync_busy)
+            showStatus(msg)
+            toast(msg)
             return
         }
-        toast(if (upload) R.string.phrase_sync_uploading else R.string.phrase_sync_downloading)
+        val startMsg = context.getString(if (upload) R.string.phrase_sync_uploading else R.string.phrase_sync_downloading)
+        showStatus(startMsg)
+        toast(startMsg)
         val callback = PhraseSyncManager.Callback { result ->
-            when (result) {
+            val message = when (result) {
                 is SyncResult.Success -> {
-                    toast(result.message)
                     if (!upload) {
                         // 下载覆盖了本地文件，刷新面板列表
                         items = PhraseManager.load(context)
                         refresh()
                     }
+                    result.message
                 }
-                is SyncResult.Failure -> toast(result.message)
+                is SyncResult.Failure -> result.message
             }
+            showStatus(message)
+            toast(message)
         }
         if (upload) {
             PhraseSyncManager.upload(context, callback)
@@ -203,9 +227,18 @@ class PhraseWindow(di: DI) : BoardWindow.BarBoardWindow(di) {
                 visibility = View.GONE
             }
         emptyView = empty
+        val status =
+            TextView(context).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(scope.colors.candidateTextColor)
+                setPadding(context.dp(16), context.dp(4), context.dp(16), context.dp(4))
+                visibility = View.GONE
+            }
+        statusView = status
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(hint)
+            addView(status)
             addView(empty)
             addView(
                 recycler,
