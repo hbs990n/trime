@@ -16,6 +16,7 @@ import com.osfans.trime.ui.main.settings.ClipboardSettingsFragment
 import com.osfans.trime.ui.main.settings.FuzzyPinyinSettingsFragment
 import com.osfans.trime.ui.main.settings.GeneralSettingsFragment
 import com.osfans.trime.ui.main.settings.KeyboardSettingsFragment
+import com.osfans.trime.ui.main.settings.PhraseSyncSettingsFragment
 import com.osfans.trime.ui.main.settings.ProfileSettingsFragment
 import com.osfans.trime.ui.main.settings.schema.SchemaListFragment
 import com.osfans.trime.ui.main.settings.theme.ThemeSettingsFragment
@@ -55,6 +56,9 @@ sealed class NavigationRoute : Parcelable {
 
     @Serializable
     data object Clipboard : NavigationRoute()
+
+    @Serializable
+    data object PhraseSync : NavigationRoute()
 
     @Serializable
     data object Advanced : NavigationRoute()
@@ -100,6 +104,9 @@ sealed class NavigationRoute : Parcelable {
             }
             fragment<ClipboardSettingsFragment, Clipboard> {
                 label = ctx.getString(R.string.clipboard)
+            }
+            fragment<PhraseSyncSettingsFragment, PhraseSync> {
+                label = ctx.getString(R.string.phrase_sync)
             }
             fragment<AdvancedSettingsFragment, Advanced> {
                 label = ctx.getString(R.string.advanced)
