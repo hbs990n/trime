@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.osfans.trime.R
@@ -21,12 +22,15 @@ import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.bar.ui.ToolButton
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.keyboard.KeyboardWindow
+import com.osfans.trime.ime.phrases.sync.PhraseSyncManager
+import com.osfans.trime.ime.phrases.sync.PhraseSyncManager.SyncResult
 import com.osfans.trime.ime.window.BoardWindow
 import com.osfans.trime.ime.window.BoardWindowManager
 import com.osfans.trime.util.rippleDrawable
 import org.kodein.di.DI
 import org.kodein.di.instance
 import splitties.dimensions.dp
+import splitties.views.dsl.constraintlayout.before
 import splitties.views.dsl.constraintlayout.constraintLayout
 import splitties.views.dsl.constraintlayout.endOfParent
 import splitties.views.dsl.constraintlayout.lParams
@@ -56,8 +60,59 @@ class PhraseWindow(di: DI) : BoardWindow.BarBoardWindow(di) {
 
     private val addButton by lazy {
         ToolButton(context, R.drawable.ic_baseline_add_24, scope).apply {
+            id = View.generateViewId()
             setOnClickListener { openEditor(null, -1) }
         }
+    }
+
+    /** 上传到云端：本地覆盖云端。 */
+    private val uploadButton by lazy {
+        ToolButton(context, R.drawable.ic_phrase_upload, scope).apply {
+            id = View.generateViewId()
+            setOnClickListener { startSync(upload = true) }
+        }
+    }
+
+    /** 从云端下载：云端覆盖本地。 */
+    private val downloadButton by lazy {
+        ToolButton(context, R.drawable.ic_phrase_download, scope).apply {
+            id = View.generateViewId()
+            setOnClickListener { startSync(upload = false) }
+        }
+    }
+
+    private fun startSync(upload: Boolean) {
+        if (PhraseSyncManager.isRunning) {
+            toast(R.string.phrase_sync_busy)
+            return
+        }
+        toast(if (upload) R.string.phrase_sync_uploading else R.string.phrase_sync_downloading)
+        val callback = PhraseSyncManager.Callback { result ->
+            when (result) {
+                is SyncResult.Success -> {
+                    toast(result.message)
+                    if (!upload) {
+                        // 下载覆盖了本地文件，刷新面板列表
+                        items = PhraseManager.load(context)
+                        refresh()
+                    }
+                }
+                is SyncResult.Failure -> toast(result.message)
+            }
+        }
+        if (upload) {
+            PhraseSyncManager.upload(context, callback)
+        } else {
+            PhraseSyncManager.download(context, callback)
+        }
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun toast(resId: Int) {
+        Toast.makeText(context.applicationContext, resId, Toast.LENGTH_SHORT).show()
     }
 
     private val adapter =
@@ -121,13 +176,11 @@ class PhraseWindow(di: DI) : BoardWindow.BarBoardWindow(di) {
 
     override fun onCreateBarView(): View {
         val size = context.dp(theme.style.run { candidateViewHeight + commentHeight })
+        // 从右到左：+ / 上传 / 下载
         return context.constraintLayout {
-            add(
-                addButton,
-                lParams(size, size) {
-                    endOfParent()
-                },
-            )
+            add(addButton, lParams(size, size) { endOfParent() })
+            add(uploadButton, lParams(size, size) { before(addButton) })
+            add(downloadButton, lParams(size, size) { before(uploadButton) })
         }
     }
 
