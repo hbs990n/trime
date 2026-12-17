@@ -54,6 +54,14 @@ object PhraseManager {
         }
 
     /**
+     * 解析备份字节为词条列表，非法返回 null。供上传后的内容校验使用。
+     * 邮件网关会改写 MIME（如 transfer encoding），不能逐字节比对，
+     * 但解析出的词条列表必须一致。
+     */
+    fun parseRaw(bytes: ByteArray): List<String>? =
+        runCatching { json.decodeFromString<List<String>>(String(bytes, Charsets.UTF_8)) }.getOrNull()
+
+    /**
      * 恢复用：把云端附件的原始字节直接覆盖本地 phrases.json。
      * 先解析校验是字符串数组，避免坏数据把本地文件写废。
      * @return 恢复后的词条数量，数据非法返回 null（本地文件不动）。
