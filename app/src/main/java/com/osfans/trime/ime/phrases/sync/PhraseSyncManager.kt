@@ -68,15 +68,23 @@ object PhraseSyncManager {
                 val newest = client.fetchAll().firstOrNull()
                     ?: throw IllegalStateException("上传后读不到备份邮件")
                 val got = PhraseMailer.attachmentOf(newest)
-                if (got == null || !got.contentEquals(bytes)) {
-                    Timber.w("PhraseSync: 上传后校验未通过，保留云端旧邮件")
+                // 邮件网关（163）可能改写 transfer encoding 等，逐字节比对不可靠；
+                // 改为按「解析出的词条内容一致」校验。
+                val localList = PhraseManager.parseRaw(bytes)
+                val cloudList = got?.let { PhraseManager.parseRaw(it) }
+                if (localList == null || cloudList == null || localList != cloudList) {
+                    Timber.w(
+                        "PhraseSync: 上传校验未通过 本地=${bytes.size}B/${localList?.size}条 " +
+                            "云端=${got?.size ?: -1}B/${cloudList?.size}条，保留云端旧邮件",
+                    )
                     dispatch(callback, SyncResult.Failure("上传后校验未通过，为安全起见没有删除云端旧备份"))
                     return@launch
                 }
+                Timber.i("PhraseSync: 上传校验通过（内容一致），清理云端旧备份")
                 client.deleteByUid(existing)
 
                 Timber.i("PhraseSync: 上传完成，覆盖云端旧备份")
-                dispatch(callback, SyncResult.Success("已上传 ${bytes.size / 1024}KB，云端旧备份已覆盖"))
+                dispatch(callback, SyncResult.Success("已上传 ${localList.size} 条常用语，云端备份已更新"))
             } catch (e: Exception) {
                 Timber.w(e, "PhraseSync: 上传失败")
                 dispatch(callback, SyncResult.Failure(describe(e)))
