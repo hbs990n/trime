@@ -31,14 +31,63 @@ jobs:
           java-version: 25
           cache: "gradle"
 
+      # setup-java's Gradle cache only covers dependency downloads, not the
+      # compiled task outputs in build-cache-1. Without this, every run
+      # recompiles all Kotlin/KSP/resources from scratch (~2.5 min).
+      - name: Cache Gradle build outputs
+        uses: actions/cache@v6
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: ${{ runner.os }}-gradle-buildcache-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-buildcache-
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: "platform-tools"
 
+      # Gradle auto-installs NDK 28.0.13004108 on first configure (~56s).
+      # Cache it so a fresh runner skips the download.
+      - name: Cache Android NDK
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.ANDROID_HOME }}/ndk
+          key: ${{ runner.os }}-android-ndk-28.0.13004108
+
       - name: Install Android NDK
         run: |
           sdkmanager --install "cmake;3.31.6"
+
+      # Single hash over JNI sources + submodule revisions. Used as the key
+      # for both the prebuilt native libs and the host rime_deployer, so any
+      # native-source change invalidates both automatically.
+      - name: Calculate JNI cache hash
+        id: cache-hash
+        run: |
+          ./gradlew :app:calculateNativeCacheHash
+
+      # Prebuilt JNI libs: when app/prebuilt exists, NativeBaseConventionPlugin
+      # skips externalNativeBuild entirely (no CMake configure, no ninja C++
+      # build). This is the biggest win (~2.5 min saved on a cache hit).
+      - name: Fetch JNI cache
+        uses: actions/cache@v6
+        id: jni-cache
+        with:
+          path: "app/prebuilt"
+          key: ${{ runner.os }}-trime-jni-manual-${{ env.BUILD_ABI }}-${{ steps.cache-hash.outputs.native-cache-hash }}
+
+      # Host rime_deployer is built from librime source (~90s) and is required
+      # by the "Precompile Rime data" step below. Cache the whole build tree
+      # so a hit skips the marisa + librime host compilation.
+      - name: Fetch host rime_deployer cache
+        uses: actions/cache@v6
+        id: host-cache
+        with:
+          path: |
+            /tmp/rime-prefix
+            /tmp/rime-build
+          key: ${{ runner.os }}-rime-host-${{ steps.cache-hash.outputs.native-cache-hash }}
 
       - name: Install host build dependencies
         # Only needed to build the host `rime_deployer` used for precompiling data.
@@ -59,7 +108,8 @@ jobs:
         #
         # Non-fatal on purpose: if this ever breaks, the build falls back to the
         # artifacts committed under assets/shared/build instead of producing no
-        # APK at all.
+        # APK at all. Skipped entirely on a host-cache hit.
+        if: ${{ !steps.host-cache.outputs.cache-hit }}
         continue-on-error: true
         env:
           RIME_PLUGINS: ""
@@ -152,6 +202,12 @@ jobs:
       - name: Build release Trime
         run: |
           ./gradlew :app:assembleRelease
+
+      - name: Add JNI cache
+        # Save the compiled libs only when this run actually built them from
+        # source; a cache-hit run must not overwrite the shared entry.
+        if: ${{ !steps.jni-cache.outputs.cache-hit }}
+        run: cp -R app/build/intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib app/prebuilt
 
       - name: Verify signed APK
         # Fail the job if the artifact is unsigned; never upload an APK that
