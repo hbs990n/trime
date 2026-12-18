@@ -1227,7 +1227,7 @@ preset_keyboards:
       - {click: Left1}
       - {click: Up}
       - {click: Right1}
-      - {click: space1, key_back_color: gnb, key_text_color: gnt, width: 19}
+      - {click: BackSpace, key_back_color: gnb, key_text_color: gnt, width: 19}
       - {click: cut}
       - {click: Left}
       - {click: Shift_L2}
@@ -1237,7 +1237,7 @@ preset_keyboards:
       - {click: Home}
       - {click: Down}
       - {click: End}
-      - {click: BackSpace, key_back_color: gnb, key_text_color: gnt, width: 19}
+      - {click: space1, key_back_color: gnb, key_text_color: gnt, width: 19}
       - {click: paste}
       - {click: undo}
       - {click: Tab1}
