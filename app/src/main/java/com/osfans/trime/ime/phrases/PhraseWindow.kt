@@ -200,11 +200,11 @@ class PhraseWindow(di: DI) : BoardWindow.BarBoardWindow(di) {
 
     override fun onCreateBarView(): View {
         val size = context.dp(theme.style.run { candidateViewHeight + commentHeight })
-        // 从右到左：+ / 上传 / 下载
+        // 从左到右：上传 / 下载 / +
         return context.constraintLayout {
             add(addButton, lParams(size, size) { endOfParent() })
-            add(uploadButton, lParams(size, size) { before(addButton) })
-            add(downloadButton, lParams(size, size) { before(uploadButton) })
+            add(downloadButton, lParams(size, size) { before(addButton) })
+            add(uploadButton, lParams(size, size) { before(downloadButton) })
         }
     }
 
