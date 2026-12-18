@@ -1223,24 +1223,24 @@ preset_keyboards:
     width: 20.25
     height: *jpgd5
     keys:
-      - {click: select_all}
-      - {click: Left1}
+      - {click: Tab1}
+      - {click: copy}
       - {click: Up}
-      - {click: Right1}
+      - {click: paste}
       - {click: BackSpace, key_back_color: gnb, key_text_color: gnt, width: 19}
-      - {click: cut}
+      - {click: Home}
       - {click: Left}
       - {click: Shift_L2}
       - {click: Right}
       - {click: Keyboard_number, key_back_color: gnb, key_text_color: gnt, width: 19}
-      - {click: copy}
-      - {click: Home}
-      - {click: Down}
       - {click: End}
+      - {click: select_all}
+      - {click: Down}
+      - {click: cut}
       - {click: space1, key_back_color: gnb, key_text_color: gnt, width: 19}
-      - {click: paste}
+      - {click: Left1}
       - {click: undo}
-      - {click: Tab1}
+      - {click: Right1}
       - {click: redo}
       - {click: Return, key_back_color: gnb, key_text_color: gnt, width: 19}
       - {click: Keyboard_default, height: 26.5, width: 17, key_text_size: "14", key_back_color: benter, key_text_color: tenter}
